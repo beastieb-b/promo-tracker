@@ -101,6 +101,12 @@ const FILTER_WORDS = new Set([
   'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'JUNE', 'JULY', 'AUGUST',
   'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER',
 
+  // One-word replies ("nice", "dead", "maxed") that sit alone on a line
+  // right under a code — never codes themselves.
+  'NICE', 'DEAD', 'COOL', 'LEGIT', 'BUMP', 'TESTED', 'CONFIRMED', 'AWESOME',
+  'PERFECT', 'AMAZING', 'MAXED', 'GONE', 'DONE', 'NEVERMIND', 'REDEEMED',
+  'PICKUP', 'YEP', 'YES', 'WOW', 'DOESN', 'ISN', 'AREN', 'WORTH', 'BOTH',
+
   // Ordinals / numbers written out
   '11TH', '12TH', '13TH', '14TH', '15TH', '16TH', '17TH', '18TH', '19TH',
   '20TH', '21ST', '22ND', '23RD', '24TH', '25TH', '30TH', '31ST',
@@ -148,6 +154,9 @@ function extractCodesWithContext(comments) {
 // Forum image attachments read as "IMG_4414.PNG1179×2556 307 KB" or
 // "image1920×1006 241 KB" (name, pixel size, file size) — PNG1179 and
 // IMAGE1920 were queued as codes in Dec 2026.
+// A discount spelled out: "$10 off", "off $25", "$25 - $10", "20% off".
+const DEAL_RE = /\$\s?\d+(?:\.\d+)?\s*\+?\s*(?:off\b|-\s*\$?\d)|\boff\s+(?:your\s+)?\$\d|\d+\s*%\s*off\b/i;
+
 const IMAGE_ATTACHMENT_RE = /\S*\d+×\d+(?:\s+[\d.]+\s*[KMG]B)?|\S*\d+x\d+\s+[\d.]+\s*[KMG]B/gi;
 
 function extractCodes(commentTexts) {
@@ -165,7 +174,10 @@ function extractCodes(commentTexts) {
     // - Pure-letter words are often city names / English words → require 8+ chars
     //   OR require them to appear in explicit promo context (code:, try:, etc.)
     const capsMatches = cleaned.matchAll(/\b([A-Z][A-Z0-9]{3,})\b/g);
-    const hasPromoContext = /\b(code|promo|use|try|apply|coupon|discount)\b[:\s]+/i.test(cleaned);
+    // A promo word, or a discount written out ("$10 off $25+", "$25 - $10",
+    // "20% off"): forum posts often give the deal and then just the code
+    // ("Postmates $10 off $25+: GOBBLE", Nov 2026).
+    const hasPromoContext = /\b(code|promo|use|try|apply|coupon|discount)\b[:\s]+/i.test(cleaned) || DEAL_RE.test(cleaned);
     for (const m of capsMatches) {
       const w = m[1];
       if (isNoise(w)) continue;
@@ -201,6 +213,19 @@ function extractCodes(commentTexts) {
     const dollarOff = cleaned.matchAll(/\b([A-Za-z]{4,})\s+\$\d+\s+off\b/gi);
     for (const m of dollarOff) {
       if (!isNoise(m[1])) codes.add(m[1].toUpperCase());
+    }
+
+    // Pattern 4b: whatever follows "code:" / "promo:", in any case ("code: cyberfeast").
+    for (const m of cleaned.matchAll(/\b(?:code|promo)\s*[:：]\s*([A-Za-z][A-Za-z0-9]{3,19})\b/gi)) {
+      if (!isNoise(m[1])) codes.add(m[1].toUpperCase());
+    }
+
+    // Pattern 4c: a lowercase word alone on its line in a post that spells out
+    // a discount — "Postmates $25 - $10, delivery only, exp 12/03\n\ncyberfeast".
+    if (DEAL_RE.test(cleaned)) {
+      for (const m of cleaned.matchAll(/(?:^|\n)[ \t]*([a-z]{5,20})[ \t]*(?=\n|$)/g)) {
+        if (!isNoise(m[1])) codes.add(m[1].toUpperCase());
+      }
     }
 
     // Pattern 5: Standalone capitalized word on its own line in a promo-context comment.

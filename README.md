@@ -42,14 +42,16 @@ turn out to be locked to another city (e.g. "Las Vegas only") are detected and
    comments, plus the newest USCardForum posts.
    - Reddit gates plain HTTP clients behind a login, and the forum is behind
      Cloudflare, so reads go through the app's own Chrome (no Reddit or forum
-     account needed). Reddit is tried with `curl` first because it's cheap; when
-     that returns nothing, the browser reads the page.
+     account needed).
    - Logged out, one view of a Reddit thread shows only about 25 top-level
      comments and never loads more, and each sort order shows a different 25.
      So every scan reads the **newest** comments (where fresh codes appear) plus
      one other order (top, old or controversial, in turn) and merges them.
      Within a few hours every comment Reddit shows a logged-out visitor has been
-     read.
+     read. Optionally, sign the app's Chrome in to Reddit (Settings → Code
+     Sources → **Sign in to Reddit**; you sign in, the app never types
+     anything): then each scan reads the whole thread from old Reddit, up to
+     500 comments, in one page.
    - **Thread detection** uses Reddit search (newest first) and the subreddit
      front page, so a new month's thread is found even when it isn't pinned. The
      app only ever moves to a *newer* thread. If a source is still on last
@@ -63,7 +65,10 @@ turn out to be locked to another city (e.g. "Las Vegas only") are detected and
 2. **Extract.** Pulls promo-code-shaped tokens out of the text and filters out
    false positives (English words, city names, clock times like `12:00AM`,
    platform names, forum image names like `IMG_4414.PNG1179×2556`, and so on).
-   Each code keeps a link to the exact comment or post it came from.
+   A short all-letters word counts when the post spells out a deal
+   ("Postmates $10 off $25+: GOBBLE"), and so does a lowercase word alone on
+   its line under one, or anything after "code:". Each code keeps a link to
+   the exact comment or post it came from.
 3. **Apply.** Opens the promo box in a real Chrome window (Postmates blocks
    headless browsers), types each code, clicks Apply, and reads the result. At
    most **5 codes per run**, **2 minutes apart**, to stay clear of rate limits.
@@ -80,7 +85,9 @@ turn out to be locked to another city (e.g. "Las Vegas only") are detected and
    because the promo box always lists other promos and their amounts. The result
    is `success` (with the discount), `rejected` (with the reason), `region_skip`
    (applied but locked to another city), `ratelimited` (stops the run, keeps
-   codes queued), or a transient `error` (retried next run). Sometimes the box
+   codes queued), or a transient `error` (retried next run). For rejections the
+   site's own words are kept too ("Postmates said: …" in Results and the
+   Activity Log). Sometimes the box
    just closes with no message (since Oct 2026 that's what a win usually looks
    like). When that happens the app applies the code once more: "you already
    applied this promotion" proves the first try worked. It then finds the new
@@ -113,7 +120,12 @@ Notifications live in the dashboard: toasts, a live progress card, and banners
 when something needs you. The one exception is a lapsed login: the Mac running
 Promo Tracker also shows a notification when Postmates or Uber Eats stops
 working, and once a day until it's fixed (Settings → **Mac alert when a login
-needs you**). Nothing is ever sent off the Mac.
+needs you**). Nothing is ever sent off the Mac. Recent macOS drops
+notifications from background scripts, so the app builds a tiny helper,
+`~/Library/Application Support/Promo Tracker/Promo Tracker Alerts.app`, the
+first time: macOS asks once to allow its notifications (or turn it on in
+System Settings → Notifications). **Send test alert** next to the switch
+checks it.
 
 ---
 
@@ -122,7 +134,7 @@ needs you**). Nothing is ever sent off the Mac.
 - **macOS** (the background service uses `launchd`)
 - **Node.js 20.18.1 or newer**
 - **Google Chrome**, installed normally (Playwright drives it with `channel: 'chrome'`)
-- `curl` and `sqlite3` (both come with macOS)
+- `sqlite3` and `osacompile` (both come with macOS)
 - A Postmates account, and optionally an Uber Eats account (same Uber login)
 
 ---
@@ -280,7 +292,9 @@ phone too.
   1 h to 24 h). New codes are also applied on arrival (see above).
 - **Home region**: city, nicknames, and state (see Setup).
 - **Offers & alerts**: claim ready-made offers on each apply run (on by
-  default), and the Mac notification for a lapsed login (on by default).
+  default), and the Mac notification for a lapsed login (on by default), with
+  a test button.
+- **Code Sources → Sign in to Reddit** (optional): scans read whole threads.
 - **Multiple accounts**: run codes for several Uber accounts (see above).
 
 **`config.local.json`** (gitignored, read at startup)
@@ -416,7 +430,7 @@ node src/index.js --no-schedule   # dashboard only: no scans or applies
 | `src/promo.js` | The promo box: open it, sign back in, type, apply, read the verdict, confirm; claim ready-made offers and read a promo's Details. |
 | `src/classify.js` | Turning the promo box's new text into a verdict, and reading a Details sheet. |
 | `src/runner.js` | Apply runs (ready-made offers, Uber Eats fallback, parking, budget) and the self-test. |
-| `src/notify.js` | The Mac notification for a lapsed login. |
+| `src/notify.js` | The Mac notification for a lapsed login (through the helper app built from `scripts/alerts.applescript`). |
 | `src/login.js` | Login windows and session checks. |
 | `src/session.js` | Persisted "is this login working" state, per account. |
 | `src/extractor.js` | Promo-code extraction and per-code comment context. |

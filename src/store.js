@@ -18,7 +18,7 @@ const {
 } = state;
 
 // Per-account facts about a code (the catalog only holds where it came from).
-const FLAG_KEYS = ['queuedAt', 'manual', 'pendingUberEats', 'ueOnly', 'pmDetail', 'transientFailures', 'confirmPending', 'appliedOn'];
+const FLAG_KEYS = ['queuedAt', 'manual', 'pendingUberEats', 'ueOnly', 'pmDetail', 'transientFailures', 'confirmPending', 'appliedOn', 'said'];
 
 // Order in which an apply run tries queued codes: codes added by hand first,
 // then codes containing digits (far more likely to be real promo codes than a
@@ -218,7 +218,7 @@ function store(account) {
       .map(r => ({ ...r, archived: true }));
     return [...archived, ...getProcessed()]
       .sort((a, b) => ((a.ts || '') < (b.ts || '') ? -1 : (a.ts || '') > (b.ts || '') ? 1 : 0))
-      .map(item => ({ ...enrich({ ...catalogMeta(catalog, item.code), ...item }), ...tag }));
+      .map(item => ({ ...enrich({ ...catalogMeta(catalog, item.code), ...item }), said: getFlags(item.code).said || null, ...tag }));
   }
 
   // Rewrite one code's result rows wherever the dashboard shows them:

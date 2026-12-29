@@ -71,6 +71,14 @@ export function renderResults() {
   patchHTML(tbody, rows.slice().reverse().map(r => rowHtml(r, view)).join(''));
 }
 
+// The site's own words behind a rejection ("Postmates said: …").
+function saidHtml(r) {
+  if (!r.said || typeof r.said !== 'object' || !['rejected', 'error'].includes(r.result)) return '';
+  return Object.entries(r.said)
+    .filter(([, v]) => typeof v === 'string' && v)
+    .map(([site, v]) => `<div class="result-submeta site-said">${esc(platformName(site))} said: “${esc(v)}”</div>`).join('');
+}
+
 function rowHtml(r, view) {
   const code = String(r.code ?? '');
   const c = esc(code);
@@ -105,7 +113,7 @@ function rowHtml(r, view) {
     <td class="result-code" data-label="Code"><div class="result-code-stack"><button type="button" class="result-code-value copyable" data-action="copy-code" data-code="${c}" data-focus-key="rc-${fk}" title="Click to copy">${c}</button>${accountTag(r, view)}</div></td>
     <td class="result-source" data-label="Source"><div class="result-source-label">${sourceHtml}</div><div class="result-submeta">${esc(r.statusHint || r.sourceTitle || '—')}</div></td>
     <td data-label="Result"><span class="result-badge ${cssToken(r.result)}">${resultIcon(r.result)} ${esc(resultLabel(r.result))}</span>${amount}${platform}</td>
-    <td class="result-detail" data-label="Details"><div>${esc(detail)}</div>${regionNote}</td>
+    <td class="result-detail" data-label="Details"><div>${esc(detail)}</div>${regionNote}${saidHtml(r)}</td>
     <td class="result-when" data-label="When" title="${esc(formatDateTime(r.ts, { dateStyle: 'medium', timeStyle: 'short' }))}">${esc(timeAgo(r.ts))}</td>
     <td class="result-delete-cell" data-label="Actions">${actions.join('')}</td>
   </tr>`;

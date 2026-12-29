@@ -25,10 +25,13 @@ const REJECTION_SIGNALS = [
 // not be eligible for this promotion", "Valid only in U.S.") — never a verdict.
 const BOILERPLATE_RE = /may not be eligible|may still apply|exceptions apply|subject to (availability|change)|valid only in/;
 
+// { phrase, reason, said } — `said` is the site's own line, kept so a
+// verdict can be checked against what the box really showed.
 function findRejection(text) {
-  const t = String(text || '').split('\n').filter(l => !BOILERPLATE_RE.test(l)).join('\n');
+  const kept = String(text || '').split('\n').filter(l => !BOILERPLATE_RE.test(l));
   for (const [phrase, reason] of REJECTION_SIGNALS) {
-    if (t.includes(phrase)) return { phrase, reason };
+    const line = kept.find(l => l.includes(phrase));
+    if (line) return { phrase, reason, said: line.trim().slice(0, 160) };
   }
   return null;
 }
@@ -131,7 +134,7 @@ function classify(text, before = '') {
   // an error (retried), not a rejection; a code that keeps getting it is
   // given up on after a few runs.
   if (/error processing your request|something went wrong on our end/.test(f)) {
-    return { result: 'error', detail: 'Site error ("There was an error processing your request")' };
+    return { result: 'error', detail: 'Site error ("There was an error processing your request")', said: saidLine(fresh, /error processing|went wrong/) };
   }
 
   // "Oops, you already applied this promotion" — the code IS on the account,
@@ -142,9 +145,10 @@ function classify(text, before = '') {
   }
 
   const rejection = findRejection(f);
-  if (rejection) return { result: 'rejected', detail: rejection.reason };
-  if (/couldn'?t (be )?appl|not be applied|unable to|isn'?t valid|doesn'?t exist|no longer valid/.test(f)) {
-    return { result: 'rejected', detail: 'Code not valid' };
+  if (rejection) return { result: 'rejected', detail: rejection.reason, said: rejection.said };
+  const notValid = /couldn'?t (be )?appl|not be applied|unable to|isn'?t valid|doesn'?t exist|no longer valid/;
+  if (notValid.test(f)) {
+    return { result: 'rejected', detail: 'Code not valid', said: saidLine(fresh, notValid) };
   }
 
   // Success: a confirmation interstitial, or the applied promo's detail sheet
@@ -161,6 +165,11 @@ function classify(text, before = '') {
   if (!strongSuccess) return null;
 
   return winVerdict({ amount: savings ? `${savings} off` : null, region: sheetRegion(block) });
+}
+
+function saidLine(fresh, re) {
+  const line = fresh.find(l => re.test(l));
+  return line ? line.slice(0, 160) : undefined;
 }
 
 // A promo that landed: region-locked to somewhere other than home means it

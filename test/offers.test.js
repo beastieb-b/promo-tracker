@@ -40,10 +40,32 @@ test('fine print ("may not be eligible") is never read as a rejection', () => {
   const after = `promotions\napply\n${sheet(null).toLowerCase()}`;
   assert.deepStrictEqual(classify(after, before), { result: 'success', detail: '$20 off' });
   assert.deepStrictEqual(classify('promotions\napply\nsorry, you are not eligible for this promotion', before),
-    { result: 'rejected', detail: 'Not eligible for your account' });
+    { result: 'rejected', detail: 'Not eligible for your account', said: 'sorry, you are not eligible for this promotion' });
 });
 
 // ── Extraction ───────────────────────────────────────────────────────────────
+
+test('short or lowercase codes next to a spelled-out discount are found (Nov 2026 misses)', () => {
+  assert.deepStrictEqual([...extractCodes(['Postmates $10 off $25+: GOBBLE\n\ndelivery only'])], ['GOBBLE']);
+  assert.deepStrictEqual([...extractCodes(['Postmates $25 - $10, delivery only, exp 12/03\n\ncyberfeast'])], ['CYBERFEAST']);
+  assert.deepStrictEqual([...extractCodes(['use code: cyberfeast at checkout'])], ['CYBERFEAST']);
+  // One-word replies under a deal are not codes.
+  assert.deepStrictEqual([...extractCodes(['$10 off worked for me\n\nthanks'])], []);
+  assert.deepStrictEqual([...extractCodes(['$10 off $25+\n\nmaxed'])], []);
+});
+
+test('the site\'s own words are kept with a rejection', async () => {
+  S().addToQueue(['NOPE1']);
+  const said = 'sorry, you are not eligible for this promotion';
+  const h = harness({ script: {
+    'NOPE1@postmates': { result: 'rejected', detail: 'Not eligible for your account', said },
+    'NOPE1@ubereats': { result: 'rejected', detail: 'Code not valid', said: 'promotion code is not valid' },
+  } });
+  await runApplyCodes({ deps: { ...harnessDeps(h), claimOffers: null } });
+  const row = S().getProcessedDetails().find(r => r.code === 'NOPE1');
+  assert.deepStrictEqual(row.said, { postmates: said, ubereats: 'promotion code is not valid' });
+  assert.ok(state.getLog(20).some(e => e.type === 'code_result' && e.said === said));
+});
 
 test('forum image attachments are not codes', () => {
   assert.deepStrictEqual([...extractCodes(['image1920×1006 241 KB\n\nwhere do I order'])], []);
@@ -72,8 +94,11 @@ function harness({ offers = {}, script = {} } = {}) {
       return v;
     },
   };
-  return { calls, run: () => runApplyCodes({ deps }) };
+  const run = () => runApplyCodes({ deps });
+  run.deps = deps;
+  return { calls, run };
 }
+const harnessDeps = (h) => h.run.deps || {};
 
 test('offers are claimed on both sites even with an empty queue, and recorded like codes', async () => {
   const h = harness({
@@ -129,4 +154,12 @@ test('settings: claimOffers and macAlerts default on and must be booleans', () =
   assert.strictEqual(settings.load().macAlerts, true);
   assert.ok(settings.validate({ claimOffers: 'yes' }).error);
   assert.deepStrictEqual(settings.validate({ macAlerts: false }).updates, { macAlerts: false });
+});
+
+test('the optional Reddit sign-in is remembered, and never raises a Mac alert', () => {
+  session.set('reddit', true);
+  session.forget('main');
+  assert.strictEqual(session.get('reddit'), true);
+  assert.strictEqual(require('../src/notify').loginNeeded('reddit'), false);
+  session.set('reddit', null);
 });

@@ -9,6 +9,13 @@ const accounts = require('./accounts');
 const { store } = require('./store');
 const { PLATFORMS, openPromoModal } = require('./promo');
 
+// Sites a login window can open. Reddit is optional: signed in, scans read
+// whole threads instead of ~25 comments per view (see reads.js).
+const LOGIN_SITES = {
+  ...PLATFORMS,
+  reddit: { key: 'reddit', name: 'Reddit', loginUrl: 'https://www.reddit.com/login/' },
+};
+
 function accountOf(accountId) {
   const account = accounts.get(accountId || accounts.MAIN);
   if (!account) throw Object.assign(new Error('No such account'), { status: 404 });
@@ -28,7 +35,7 @@ async function setupLogin({ target = 'postmates', accountId = accounts.MAIN, tim
       ? 'A login window is already open'
       : 'Browser is busy (apply run or session check) — try again in a moment');
   }
-  const plat = PLATFORMS[target] || PLATFORMS.postmates;
+  const plat = LOGIN_SITES[target] || PLATFORMS.postmates;
   console.log(`\n🔐 Opening ${plat.name} in Chrome for login (${account.name}) — log in, then close the window.\n`);
 
   try {
@@ -117,4 +124,26 @@ async function verifySession(platform = 'postmates', accountId = accounts.MAIN) 
   }
 }
 
-module.exports = { setupLogin, verifySession, requeuePendingUberEats };
+// Is the app's Chrome signed in to Reddit? Old Reddit sends a signed-out
+// visitor to its login page; nothing is typed.
+async function verifyReddit() {
+  const release = browser.acquire('session');
+  if (!release) return { verified: null, error: `skipped — browser busy (${browser.holder()})` };
+  let page = null;
+  try {
+    page = await browser.getPage(accounts.main().paths.profile);
+    await browser.withDeadline(page.goto('https://old.reddit.com/prefs/', { waitUntil: 'domcontentloaded', timeout: 30000 }), 45000, 'Reddit check');
+    const verified = !/\/login/.test(page.url());
+    session.set('reddit', verified);
+    state.appendLog({ type: 'session_verified', platform: 'reddit', ok: verified });
+    return { verified };
+  } catch (err) {
+    state.appendLog({ type: 'session_verified', platform: 'reddit', ok: null, error: err.message.slice(0, 100) });
+    return { verified: null, error: err.message };
+  } finally {
+    if (page) await browser.closePageHard(page);
+    release();
+  }
+}
+
+module.exports = { setupLogin, verifySession, verifyReddit, requeuePendingUberEats };

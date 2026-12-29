@@ -1,4 +1,3 @@
-const { execFile } = require('child_process');
 const cfg = require('./config');
 const state = require('./state');
 const browser = require('./browser');
@@ -13,37 +12,6 @@ const SOURCE_LABELS = {
   reddit_ubereats: 'Reddit · UberEATS',
   uscf: 'USCardForum',
 };
-
-function getCheerio() {
-  try {
-    return require('cheerio');
-  } catch (err) {
-    throw new Error(`cheerio is required for HTML parsing: ${err.message}`);
-  }
-}
-
-// Use curl instead of Node.js https — Reddit TLS-fingerprints the Node.js stack
-// and returns 403 even with matching headers. curl uses the system TLS and works.
-function fetchUrl(url) {
-  return new Promise((resolve, reject) => {
-    const args = [
-      '-s', '--max-time', '25', '-L',
-      '-H', 'User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      '-H', 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      '-H', 'Accept-Language: en-US,en;q=0.5',
-      '-w', '\n__STATUS__:%{http_code}',
-      url,
-    ];
-
-    execFile('curl', args, { maxBuffer: 10 * 1024 * 1024, timeout: 30000 }, (err, stdout) => {
-      if (err) return reject(new Error(`curl failed: ${err.message}`));
-      const statusMatch = stdout.match(/\n__STATUS__:(\d+)$/);
-      const status = statusMatch ? parseInt(statusMatch[1], 10) : 0;
-      const body = statusMatch ? stdout.slice(0, stdout.lastIndexOf('\n__STATUS__:')) : stdout;
-      resolve({ status, body });
-    });
-  });
-}
 
 function describeConfidence(score) {
   if (score >= 85) return 'High';
@@ -124,76 +92,14 @@ function isMonthlyPromoSlug(slug) {
   return slug.includes('monthly') && (slug.includes('promo') || slug.includes('existing'));
 }
 
-// Pull monthly-thread links out of an old.reddit HTML page, in document order
-// (the caller arranges the source so that order is newest-first).
-function parseThreadEntries(body, subreddit, strict) {
-  const hrefRe = new RegExp(`href="(?:https?:\\/\\/[^"]*)?\\/r\\/${subreddit}\\/comments\\/([a-z0-9]+)\\/([^"?#]+)`, 'g');
-  const seen = new Set();
-  const entries = [];
-  let m;
-  while ((m = hrefRe.exec(body)) !== null) {
-    const [, id, slug] = m;
-    const matches = strict ? isMonthlyPromoSlug(slug) : slug.includes('monthly');
-    if (seen.has(id) || !matches) continue;
-    seen.add(id);
-    entries.push({ id, slug, title: 'Monthly Existing User Promo Code Thread', published: Date.now() - entries.length * 1000 });
-  }
-  return entries;
-}
-
-// Fallback when search comes up empty: read the subreddit listing directly. The
-// monthly thread is stickied on the front page and shows up in /new/ the moment
-// it's posted — neither depends on Reddit's search index, which can lag a
-// freshly-posted thread by minutes to hours (most likely right at month rollover).
-async function detectFromListing(subreddit) {
-  const urls = [
-    `https://old.reddit.com/r/${subreddit}/`,      // stickied monthly thread sits at the top
-    `https://old.reddit.com/r/${subreddit}/new/`,  // newest posts, caught before search indexes
-  ];
-  const seen = new Set();
-  const entries = [];
-  for (const url of urls) {
-    let status, body;
-    try { ({ status, body } = await fetchUrl(url)); } catch { continue; }
-    if (status !== 200) continue;
-    for (const e of parseThreadEntries(body, subreddit, true)) {
-      if (seen.has(e.id)) continue;
-      seen.add(e.id);
-      entries.push(e);
-    }
-    if (entries.length) break; // the front page already has the stickied thread
-  }
-  return entries;
-}
-
-// Find the current + previous monthly promo thread for a subreddit via the
-// old.reddit.com HTML search (the reddit.com search.rss endpoint 429s for busy
-// subs). old.reddit occasionally returns a 200 page that's rate-limited/empty
-// with no results — a transient blip — so we retry a few times, then fall back
-// to the subreddit listing before giving up.
+// Find the current + previous monthly promo thread for a subreddit through
+// our own Chrome. (Plain HTTP reads of old.reddit search and listing pages
+// stopped working in Aug 2026: Reddit's logged-out gate serves them as empty
+// shells, so that path and its HTML parser were removed in Dec 2026.) Sort by
+// post id (base36, increases over time) so entries[0] is the newest monthly
+// thread regardless of page order.
 async function detectThread(subreddit) {
-  const url = `https://old.reddit.com/r/${subreddit}/search?q=Monthly+Existing+User+Promo+Code+Thread&restrict_sr=1&sort=new&t=year`;
-  let lastErr = `no thread found for r/${subreddit}`;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) await sleep(1500 * attempt);
-    const { status, body } = await fetchUrl(url);
-    if (status !== 200) { lastErr = `r/${subreddit} thread search returned ${status}`; continue; }
-
-    // Results are sorted newest-first by ?sort=new, so preserve that order.
-    const entries = parseThreadEntries(body, subreddit, false);
-    if (entries.length) return entries.slice(0, 2);
-    lastErr = `No r/${subreddit} thread in search results (rate-limited/empty page)`;
-  }
-
-  // Search empty/failing — try the listing (doesn't rely on the search index).
-  const listing = await detectFromListing(subreddit);
-  if (listing.length) return listing.slice(0, 2);
-
-  // Both curl paths blind (Reddit's logged-out gate now covers search and
-  // listing pages too, serving 200-status shells with no links) — read the
-  // subreddit front page through our own Chrome, where the monthly thread is
-  // stickied at the top. Sort by post id (base36, increases over time) so
-  // entries[0] is the newest monthly thread regardless of page order.
+  const lastErr = `no monthly thread found for r/${subreddit}`;
   try {
     // Search first — the monthly thread isn't always pinned/hot (October
     // 2026's r/UberEATS thread never reached the front page) — then the front
@@ -252,38 +158,6 @@ function threadMonth(entry, now = new Date()) {
 
 async function detectCurrentThread() { return detectThread('postmates'); }
 async function detectUberEatsThread() { return detectThread('UberEATS'); }
-
-async function fetchComments(threadId, subreddit = 'postmates', maxPages = 5) {
-  const allComments = [];
-  let url = `https://old.reddit.com/r/${subreddit}/comments/${threadId}/monthly_existing_user_promo_code_thread/?limit=500`;
-  const cheerio = getCheerio();
-
-  for (let page = 0; page < maxPages; page++) {
-    const { status, body } = await fetchUrl(url);
-    if (status !== 200) break;
-
-    const $ = cheerio.load(body);
-    $('.usertext-body .md').each((_, el) => {
-      const thing = $(el).closest('[data-type]');
-      if (!thing.length) return;
-      const author = (thing.attr('data-author') || '').toLowerCase();
-      if (author === 'automoderator') return;
-      const thingClass = thing.attr('class') || '';
-      if (thingClass.includes('moderator') || thingClass.includes('distinguished')) return;
-      const text = $(el).text().trim();
-      if (text && text.length > 3) {
-        const permalink = thing.attr('data-permalink');
-        allComments.push({ text, permalink: permalink ? `https://www.reddit.com${permalink}` : null });
-      }
-    });
-
-    const nextLink = $('span.next-button a').attr('href');
-    if (!nextLink) break;
-    url = nextLink;
-  }
-
-  return allComments;
-}
 
 // Subreddits whose comments are currently unreadable. There is one banner
 // slot, so it names every blocked subreddit and clears only when none are
@@ -347,19 +221,9 @@ async function scanSubreddit({ sourceKey, detectFn, getThreadId, getTriedState, 
 
   onProgress?.({ source: label, step: 'fetching', threadId: newestEntry.id });
 
+  // Reddit gates thread pages for plain HTTP clients (login redirect), so the
+  // thread is read through our own Chrome (see reads.fetchRedditComments).
   let comments = [];
-  try {
-    comments = await fetchComments(newestEntry.id, subreddit);
-  } catch (err) {
-    onProgress?.({ source: label, step: 'error', message: err.message });
-    setSourceStatus(sourceKey, { status: 'error', note: err.message, usableCodes: 0, sourceUrl: `https://www.reddit.com/r/${subreddit}/comments/${newestEntry.id}/` });
-    return { error: `${label} comment fetch failed: ${err.message}` };
-  }
-
-  // Reddit gates thread pages for plain HTTP clients (login redirect) while
-  // serving search pages normally — so curl reads an empty shell and the scan
-  // would "succeed" with 0 comments. Read the thread through our own Chrome
-  // instead (a rendered logged-out browser still gets the page).
   const triedState = getTriedState();
   const triedSet = new Set(triedState.tried_codes);
 
@@ -742,11 +606,9 @@ module.exports = {
   planUSCFRead,
   detectCurrentThread,
   detectUberEatsThread,
-  detectFromListing,
   checkThreadStaleness,
   isMonthlyPromoSlug,
   isNewerThread,
   threadMonth,
   queueForAccounts,
-  fetchComments,
 };

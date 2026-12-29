@@ -2085,3 +2085,6 @@ a.meta-pill.source:hover { background: rgba(10, 132, 255, 0.28); }
 .pause-cancel { background: none; color: var(--label-3); }
 .pause-cancel:hover { color: var(--label); }
 @media (pointer: coarse) { .pause-options .btn { min-height: 44px; } }
+
+.settings-control-row { display: flex; align-items: center; gap: 10px; }
+.site-said { font-style: italic; }

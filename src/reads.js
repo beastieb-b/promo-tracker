@@ -7,6 +7,7 @@
 
 const { AsyncLocalStorage } = require('async_hooks');
 const browser = require('./browser');
+const session = require('./session');
 
 const loginOpen = () => browser.holder() === 'login';
 
@@ -177,10 +178,39 @@ async function readThreadView(threadId, subreddit, sort) {
       });
     });
 
-    // Same exclusions as the old.reddit parser: AutoModerator + mod posts.
+    // AutoModerator and mod posts are rules, not codes.
     return comments
       .filter(c => c.author !== 'automoderator' && !c.distinguished && c.text && c.text.length > 3)
       .map(c => ({ text: c.text, permalink: c.permalink ? `https://www.reddit.com${c.permalink}` : null }));
+  });
+}
+
+// Signed in to Reddit (Settings → Code Sources), old Reddit serves the whole
+// thread — up to 500 comments — in one page. Signed out it redirects to its
+// login page: then null, and the sign-in is remembered as gone.
+async function readOldReddit(threadId, subreddit) {
+  return withPage('Reddit comment read', 90000, async (page) => {
+    await page.goto(`https://old.reddit.com/r/${subreddit}/comments/${threadId}/?limit=500&sort=new`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    if (/\/login/.test(page.url())) {
+      session.set('reddit', false);
+      return null;
+    }
+    await page.waitForTimeout(1500);
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.thing.comment')].map(el => {
+      const entry = el.querySelector(':scope > .entry');
+      return {
+        author: (el.getAttribute('data-author') || '').toLowerCase(),
+        mod: !!(entry && entry.querySelector('.author.moderator, .author.admin')),
+        deleted: el.classList.contains('deleted'),
+        text: ((entry && entry.querySelector('.usertext-body .md')) || {}).innerText || '',
+        permalink: el.getAttribute('data-permalink'),
+      };
+    }));
+    if (!rows.length) return null; // an unfamiliar page: fall back to the new-Reddit read
+    session.set('reddit', true);
+    return rows
+      .filter(c => c.author !== 'automoderator' && !c.mod && !c.deleted && c.text.trim().length > 3)
+      .map(c => ({ text: c.text.trim(), permalink: c.permalink ? `https://www.reddit.com${c.permalink}` : null }));
   });
 }
 
@@ -188,6 +218,10 @@ async function readThreadView(threadId, subreddit, sort) {
 // view failed.
 async function fetchRedditComments(threadId, subreddit, { sorts = nextSorts() } = {}) {
   if (loginOpen()) return null; // never fight the login window for the browser
+  if (session.get('reddit') !== false) {
+    const whole = await readOldReddit(threadId, subreddit).catch(() => null);
+    if (whole) return whole;
+  }
   const merged = new Map();
   let lastErr = null;
   let read = 0;

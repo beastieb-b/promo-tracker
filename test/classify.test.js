@@ -11,7 +11,7 @@ test('classify: "already applied this promotion" is a success', () => {
 });
 
 test('classify: a plain "oops" error is still a rejection', () => {
-  assert.deepStrictEqual(classify('oops, something went wrong', ''), { result: 'rejected', detail: 'Error applying code' });
+  assert.deepStrictEqual(classify('oops, something went wrong', ''), { result: 'rejected', detail: 'Error applying code', said: 'oops, something went wrong' });
 });
 
 test('classify: expired / invalid codes reject', () => {
@@ -34,7 +34,7 @@ test('classify: text that was already there is ignored', () => {
   const before = 'promotions\nenjoy 30% off\nsee eligible stores\nexpired yesterday\napply';
   assert.equal(classify(before, before), null);
   const after = before + '\npromotion code is not valid';
-  assert.deepStrictEqual(classify(after, before), { result: 'rejected', detail: 'Code not valid' });
+  assert.deepStrictEqual(classify(after, before), { result: 'rejected', detail: 'Code not valid', said: 'promotion code is not valid' });
 });
 
 test('classify: the amount comes only from the new detail sheet', () => {

@@ -99,6 +99,7 @@ function formatLogDetail(entry) {
   if (entry.message) parts.push(entry.message);
   if (entry.error) parts.push(`ERROR: ${entry.error}`);
   if (entry.detail) parts.push(entry.detail);
+  if (entry.said) parts.push(`site said: "${entry.said}"`);
   if (entry.old_thread) parts.push(`${entry.old_thread} → ${entry.new_thread}`);
   return parts.join(' · ') || '—';
 }

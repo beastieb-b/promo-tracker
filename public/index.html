@@ -409,9 +409,10 @@
           <div class="settings-row">
             <div class="settings-info">
               <label class="settings-label" for="mac-alerts-toggle">Mac alert when a login needs you</label>
-              <div class="settings-desc" id="mac-alerts-desc">A notification on the Mac running Promo Tracker when a Postmates or Uber Eats login stops working, and once a day until it's fixed. Nothing is ever sent anywhere else.</div>
+              <div class="settings-desc" id="mac-alerts-desc">A notification on the Mac running Promo Tracker when a Postmates or Uber Eats login stops working, and once a day until it's fixed. Nothing is ever sent anywhere else. The first alert makes macOS ask to allow notifications from "Promo Tracker Alerts" — click Allow (or turn it on in System Settings → Notifications).</div>
             </div>
-            <div class="settings-control">
+            <div class="settings-control settings-control-row">
+              <button type="button" class="btn btn-secondary btn-sm" data-action="test-alert">Send test alert</button>
               <input type="checkbox" role="switch" class="switch" id="mac-alerts-toggle" data-action="toggle-setting" data-key="macAlerts"
                      aria-describedby="mac-alerts-desc" disabled>
             </div>
@@ -485,6 +486,14 @@
               <div class="settings-desc">USCardForum · Uber Eats/Postmates coupon topic (one continuous thread — no monthly reset)</div>
             </div>
             <a id="uscf-link" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" title="Open the forum post" hidden>Open ↗</a>
+          </div>
+          <div class="settings-divider"></div>
+          <div class="settings-row">
+            <div class="settings-info">
+              <div class="settings-label" id="reddit-signin-label">Reddit sign-in (optional)</div>
+              <div class="settings-desc" id="reddit-signin-desc">Signed out, Reddit shows about 25 comments per view, so scans read several views. Signed in, each scan reads the whole thread. Opens Chrome on the Mac running Promo Tracker: sign in, then close the window.</div>
+            </div>
+            <button type="button" class="btn btn-secondary" id="btn-reddit-login" data-action="reddit-login">🔐 Sign in to Reddit</button>
           </div>
         </div>
 

@@ -227,6 +227,7 @@ app.get('/api/stats', (req, res) => {
     setup: settings.getSetupStatus(),
     scanStatus: hooks.getScanStatus(),
     healthWarning: state.getHealthWarning(),
+    redditSignedIn: session.get('reddit', accounts.MAIN),
     server: version.info(),
   });
 });
@@ -358,6 +359,26 @@ app.post('/api/setup', (req, res) => {
     const v = await verifySession(platform, account.id);
     broadcast({ type: 'session_verified', platform, ok: v.verified, error: v.error || null, ...who });
   })().catch(err => broadcast({ type: 'error', message: `Login failed: ${err.message}` }));
+});
+
+// Optional Reddit sign-in (first account's Chrome profile): scans then read
+// whole threads. Nothing is typed — you sign in, then close the window.
+app.post('/api/reddit-login', (req, res) => {
+  if (browser.isBusy()) {
+    return busy(res, browser.holder() === 'login' ? 'A login window is already open on the Mac' : 'The browser is busy — try again in a moment.');
+  }
+  res.status(202).json({ started: true });
+  const { setupLogin, verifyReddit } = require('./login');
+  (async () => {
+    const { closed } = await setupLogin({ target: 'reddit' });
+    const v = await verifyReddit();
+    broadcast({ type: 'reddit_login_done', closed, signedIn: v.verified, error: v.error || null });
+  })().catch(err => broadcast({ type: 'reddit_login_done', signedIn: null, error: err.message }));
+});
+
+app.post('/api/test-alert', (req, res) => {
+  const sent = require('./notify').notify('Promo Tracker', 'Test alert: Mac alerts are working.');
+  res.json({ sent });
 });
 
 app.post('/api/queue/add', (req, res) => {

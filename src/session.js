@@ -1,6 +1,7 @@
 // Whether each account's logins actually work, as learned from real
 // navigation (not cookies): null = unknown, true = confirmed working, false =
-// confirmed logged out. Persisted per account so the dashboard's status
+// confirmed logged out. 'reddit' (optional, first account's profile only)
+// lets scans read whole threads. Persisted per account so the dashboard's status
 // survives restarts.
 
 const fs = require('fs');
@@ -16,10 +17,10 @@ function fileOf(accountId) {
 
 function load(accountId) {
   if (cache.has(accountId)) return cache.get(accountId);
-  let s = { postmates: null, ubereats: null };
+  let s = { postmates: null, ubereats: null, reddit: null };
   try {
     const data = JSON.parse(fs.readFileSync(fileOf(accountId), 'utf8'));
-    s = { postmates: data.sessionValid ?? null, ubereats: data.ueSessionValid ?? null };
+    s = { postmates: data.sessionValid ?? null, ubereats: data.ueSessionValid ?? null, reddit: data.redditSessionValid ?? null };
   } catch {}
   cache.set(accountId, s);
   return s;
@@ -42,7 +43,7 @@ function set(platform, value, accountId = 'main') {
   if (!file) return;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeFileAtomic(file, JSON.stringify({ sessionValid: s.postmates, ueSessionValid: s.ubereats }));
+    writeFileAtomic(file, JSON.stringify({ sessionValid: s.postmates, ueSessionValid: s.ubereats, redditSessionValid: s.reddit }));
   } catch {}
 }
 

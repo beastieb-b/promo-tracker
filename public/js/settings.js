@@ -27,6 +27,8 @@ export function initSettings() {
   onAction('change', 'setting-field', markDirty);
   onAction('change', 'save-interval', saveInterval);
   onAction('change', 'toggle-setting', saveToggle);
+  onAction('click', 'reddit-login', startRedditLogin);
+  onAction('click', 'test-alert', sendTestAlert);
   onAction('submit', 'save-home-region', saveHomeRegion);
   onAction('click', 'self-test', runSelfTest);
   onAction('click', 'copy-access-link', (e, el) => copyAccessLink(Number(el.dataset.index)));
@@ -174,6 +176,17 @@ function renderSources(st) {
   threadRow('thread-id-label', 'thread-link', st.threadId, 'postmates', st.threadMonth);
   threadRow('ue-thread-id-label', 'ue-thread-link', st.ueThreadId, 'UberEATS', st.ueThreadMonth);
 
+  // Optional Reddit sign-in.
+  const signedIn = st.redditSignedIn;
+  setText('reddit-signin-label', signedIn === true ? 'Reddit: signed in — reading whole threads'
+    : signedIn === false ? 'Reddit: signed out (optional)' : 'Reddit sign-in (optional)');
+  const rbtn = $('btn-reddit-login');
+  if (rbtn) {
+    const opening = state.login.reddit;
+    rbtn.disabled = Boolean(opening);
+    setText(rbtn, opening ? '⌛ Finish sign-in in Chrome, then close it' : signedIn === true ? '🔄 Sign in again' : '🔐 Sign in to Reddit');
+  }
+
   // USCardForum: one continuous topic; the link jumps to its newest post.
   const u = st.uscf || {};
   const link = $('uscf-link');
@@ -273,6 +286,42 @@ async function saveInterval(e, el) {
   } finally {
     delete el.dataset.dirty;
     renderSettings();   // shows the saved value (or reverts a rejected one)
+  }
+}
+
+async function startRedditLogin() {
+  if (state.login.reddit) return;
+  state.login.reddit = 'opening';
+  renderSettings();
+  try {
+    await api('POST', '/api/reddit-login');
+    state.login.reddit = 'open';
+    showToast('Opening Chrome for Reddit — sign in, then close the window', 'info', { duration: 8000 });
+  } catch (err) {
+    delete state.login.reddit;
+    reportError(err, "Couldn't open the Reddit sign-in");
+  } finally {
+    renderSettings();
+  }
+}
+
+/** Called for the reddit_login_done event. */
+export function redditLoginDone(d) {
+  delete state.login.reddit;
+  if (state.stats && (d.signedIn === true || d.signedIn === false)) state.stats.redditSignedIn = d.signedIn;
+  showToast(d.signedIn === true ? 'Signed in to Reddit ✅ — scans now read whole threads'
+    : d.signedIn === false ? 'Not signed in to Reddit — scans keep reading the public views'
+      : `Couldn't check the Reddit sign-in${d.error ? ` (${d.error})` : ''}`, d.signedIn === true ? 'success' : 'info');
+  renderSettings();
+}
+
+async function sendTestAlert() {
+  try {
+    const r = await api('POST', '/api/test-alert');
+    showToast(r.sent ? 'Test alert sent to the Mac — if nothing shows, allow "Promo Tracker Alerts" in System Settings → Notifications'
+      : 'Mac alerts are off (or this isn\'t a Mac)', r.sent ? 'info' : 'error', { duration: 10000 });
+  } catch (err) {
+    reportError(err, "Couldn't send a test alert");
   }
 }
 

@@ -195,8 +195,12 @@ async function runApplyCodes({ maxCodes = cfg.MAX_CODES_PER_RUN, onProgress, sto
         ? { result: 'rejected', detail: flags.pmDetail || 'Not valid on Postmates' }
         : await attempt('postmates', code, 'Code attempt');
 
-      record({ code, ...applyResult });
-      if (!parked) log({ type: 'code_result', code, result: applyResult.result, detail: applyResult.detail });
+      const noteSaid = (platform, v) => {
+        if (v && v.said) s.setFlags(code, { said: { ...(s.getFlags(code).said || {}), [platform]: v.said } });
+      };
+      if (!parked) noteSaid('postmates', applyResult);
+      record({ code, result: applyResult.result, detail: applyResult.detail });
+      if (!parked) log({ type: 'code_result', code, result: applyResult.result, detail: applyResult.detail, ...(applyResult.said ? { said: applyResult.said } : {}) });
       progress({ code, status: applyResult.result, detail: applyResult.detail });
 
       if (applyResult.result === 'ratelimited') {
@@ -258,7 +262,8 @@ async function runApplyCodes({ maxCodes = cfg.MAX_CODES_PER_RUN, onProgress, sto
             await d.sleep(5000);
           }
         }
-        log({ type: 'code_result', code, result: ue.result, detail: ue.detail, platform: 'ubereats' });
+        noteSaid('ubereats', ue);
+        log({ type: 'code_result', code, result: ue.result, detail: ue.detail, platform: 'ubereats', ...(ue.said ? { said: ue.said } : {}) });
         if (['success', 'rejected', 'region_skip'].includes(ue.result)) requeuePendingUberEats(s); // the login works — release held codes
         progress({ code, status: ue.result, detail: ue.detail, platform: 'ubereats' });
 

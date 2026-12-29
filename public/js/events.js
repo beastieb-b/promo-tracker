@@ -9,7 +9,7 @@ import { isVisible } from './router.js';
 import { loadMeta, loadStats, loadProcessed, loadQueue, loadLog, refreshAll, refreshScoped, quiet } from './data.js';
 import * as live from './live.js';
 import { scanFinished, setLastRun } from './overview.js';
-import { dailyCheckPhrase } from './settings.js';
+import { dailyCheckPhrase, redditLoginDone } from './settings.js';
 import { onAccountsUpdated, setLoginStatus, accountPrefix } from './accounts.js';
 import { isMulti, loginKey } from './scope.js';
 import { $, plural, platformName } from './util.js';
@@ -168,6 +168,10 @@ function handleEvent(d) {
       showToast(ok ? `${who}${name} login saved — verifying session…` : `${who}Chrome closed — ${name} session not detected`, ok ? 'success' : 'error');
       break;
     }
+
+    case 'reddit_login_done':
+      redditLoginDone(d);
+      break;
 
     case 'login_timeout': {
       const target = d.target === 'ubereats' ? 'ubereats' : 'postmates';
