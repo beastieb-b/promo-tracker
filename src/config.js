@@ -79,6 +79,13 @@ module.exports = {
 
   // Monthly-thread handoff: a 1–2 day late post is normal.
   STALE_THREAD_GRACE_DAYS: 3,
+  // At the monthly reset, codes queued this recently stay queued even if
+  // they're from last month: a code posted on the 30th (CYBERFEAST, Nov 2026)
+  // can work into the next month, and a login outage shouldn't cost a
+  // whole queue (44 codes were archived untried on Dec 1, 2026).
+  RESET_KEEP_DAYS: 10,
+  // Ready-made offers claimed per site per account per apply run.
+  MAX_OFFERS_PER_RUN: 3,
   EARLY_MONTH_DAYS: 5,
 
   // A code that landed on the account isn't re-queued for this long.
@@ -91,7 +98,7 @@ module.exports = {
   WORST_CASE_CODE_MS,
   APPLY_BUDGET_MS,
   APPLY_DEADLINE_MS: APPLY_BUDGET_MS + 5 * MINUTE,
-  SCAN_DEADLINE_MS: 10 * MINUTE,
+  SCAN_DEADLINE_MS: 12 * MINUTE, // two views per subreddit since Dec 2026
   SESSION_CHECK_MS: 2 * MINUTE,
   LOGIN_TIMEOUT_MS: 15 * MINUTE,
   TRANSIENT_COOLDOWN_MS: 20 * 1000,

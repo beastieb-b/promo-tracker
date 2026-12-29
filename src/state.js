@@ -173,9 +173,9 @@ function getThreadFreshness(now = new Date()) {
 
 // ── Monthly reset ─────────────────────────────────────────────────────────────
 // Called when a NEWER r/postmates monthly thread is detected. Every account
-// archives this cycle's results and the codes it queued before the current
-// calendar month (last month's codes have mostly expired); codes queued this
-// month — from r/UberEATS, the forum, or by hand — stay queued.
+// archives this cycle's results and the codes it queued more than
+// RESET_KEEP_DAYS ago, before the current calendar month (those have mostly
+// expired); newer codes — from r/UberEATS, the forum, or by hand — stay queued.
 
 function monthlyReset(oldThreadId, newThreadId, newMonth, now = new Date()) {
   const { store } = require('./store');

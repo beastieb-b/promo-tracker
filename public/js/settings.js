@@ -26,6 +26,7 @@ export function initSettings() {
   onAction('input', 'setting-field', markDirty);
   onAction('change', 'setting-field', markDirty);
   onAction('change', 'save-interval', saveInterval);
+  onAction('change', 'toggle-setting', saveToggle);
   onAction('submit', 'save-home-region', saveHomeRegion);
   onAction('click', 'self-test', runSelfTest);
   onAction('click', 'copy-access-link', (e, el) => copyAccessLink(Number(el.dataset.index)));
@@ -92,6 +93,11 @@ export function renderSettings() {
   populateIntervals($('scan-interval'), state.meta?.scanIntervals, s.scanIntervalHours);
   populateIntervals($('apply-interval'), state.meta?.applyIntervals, s.applyIntervalHours);
   renderScheduleFooter(s);
+  for (const [id, key] of [['claim-offers-toggle', 'claimOffers'], ['mac-alerts-toggle', 'macAlerts']]) {
+    const el = $(id);
+    if (!el || el.dataset.saving === 'true') continue;
+    if (typeof s[key] === 'boolean') { el.checked = s[key]; el.disabled = false; }
+  }
 
   if (st) {
     syncField($('home-region-input'), s.homeRegion || '');
@@ -267,6 +273,26 @@ async function saveInterval(e, el) {
   } finally {
     delete el.dataset.dirty;
     renderSettings();   // shows the saved value (or reverts a rejected one)
+  }
+}
+
+async function saveToggle(e, el) {
+  const key = el.dataset.key;
+  if (!key) return;
+  const value = el.checked;
+  el.dataset.saving = 'true';
+  el.disabled = true;
+  try {
+    applySavedSettings(await api('POST', '/api/settings', { [key]: value }));
+    showToast(key === 'claimOffers' ? (value ? 'Offers will be claimed on each apply run' : 'Offers won\'t be claimed')
+      : (value ? 'Mac alerts on' : 'Mac alerts off'), 'success');
+  } catch (err) {
+    el.checked = !value;
+    reportError(err, "Couldn't save that setting");
+  } finally {
+    delete el.dataset.saving;
+    el.disabled = false;
+    renderSettings();
   }
 }
 

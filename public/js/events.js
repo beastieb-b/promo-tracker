@@ -259,11 +259,25 @@ function applyFinished(d) {
     return;
   }
   const applied = Number(d.applied) || 0;
+  const offers = Number(d.offersClaimed) || 0;
+  const offerNote = offers ? `Claimed ${plural(offers, 'offer')} 🎁` : '';
+  if (!applied && offers && !d.stoppedForPause && !d.rateLimited) {
+    showToast(offerNote, 'success');
+    setLastRun('apply', `🎁 ${plural(offers, 'offer')}`);
+    live.finish('apply', offerNote, 'success');
+    return;
+  }
   if (d.stoppedForPause) {
     const msg = applied ? `Paused after ${plural(applied, 'code')} — the rest wait until you resume` : 'Paused — codes wait until you resume';
     showToast(msg, 'info');
     setLastRun('apply', '⏸ Paused');
     live.finish('apply', msg, 'muted');
+    return;
+  }
+  if (!applied && d.rateLimited) {
+    showToast('Rate limited — codes are saved for the next run', 'info');
+    setLastRun('apply', '⏳ Rate limited');
+    live.finish('apply', '⏳ Rate limited — codes saved for next run', 'warn');
     return;
   }
   if (!applied) {
@@ -273,8 +287,9 @@ function applyFinished(d) {
     live.finish('apply', 'Nothing to apply', 'muted');
     return;
   }
-  const successes = (Array.isArray(d.results) ? d.results : []).filter(r => r.result === 'success').length;
+  const successes = (Array.isArray(d.results) ? d.results : []).filter(r => r.result === 'success' && !r.offer).length;
   let msg = successes ? `${plural(successes, 'code')} worked! 🎉` : `Applied ${plural(applied, 'code')} — none worked this run`;
+  if (offerNote) msg += ` · ${offerNote}`;
   if (d.rateLimited) msg += ' · Rate limited, remaining codes saved for next run';
   else if (d.stoppedForTime) msg += ' · Stopped at the time limit, remaining codes saved for next run';
   showToast(msg, successes ? 'success' : 'info');

@@ -24,6 +24,13 @@ const DEFAULTS = {
   // Several Uber accounts (household members), each in its own Chrome
   // profile. Off: only the first account is used, exactly as before.
   multiAccount: false,
+  // Claim the ready-made offers the promo box lists under "Add new
+  // promotions" (its Add promo button) on every apply run.
+  claimOffers: true,
+  // A Mac notification when a login needs you (the dashboard banner is easy
+  // to miss — a lapsed Postmates login stalled applying for two weeks in
+  // Nov 2026).
+  macAlerts: true,
 };
 
 const SCAN_INTERVALS = [0.5, 1, 2, 3, 4, 6, 12, 24];
@@ -64,6 +71,8 @@ function normalize(raw) {
     homeAliases: homeRegion || (s.homeAliases || []).length ? normalizeAliases(s.homeAliases, homeRegion) : [],
     homeState: normalizeState(s.homeState),
     multiAccount: s.multiAccount === true,
+    claimOffers: s.claimOffers !== false,
+    macAlerts: s.macAlerts !== false,
   };
 }
 
@@ -101,9 +110,10 @@ function validate(body = {}) {
     }
     updates.homeAliases = body.homeAliases;
   }
-  if (body.multiAccount !== undefined) {
-    if (typeof body.multiAccount !== 'boolean') return { error: 'multiAccount must be true or false' };
-    updates.multiAccount = body.multiAccount;
+  for (const key of ['multiAccount', 'claimOffers', 'macAlerts']) {
+    if (body[key] === undefined) continue;
+    if (typeof body[key] !== 'boolean') return { error: `${key} must be true or false` };
+    updates[key] = body[key];
   }
   if (!Object.keys(updates).length) return { error: 'No valid fields provided' };
   return { updates };

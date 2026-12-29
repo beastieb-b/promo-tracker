@@ -133,6 +133,7 @@ export function applyProgress(d) {
       cls = 'waiting';
       break;
     }
+    case 'offer_claimed': msg = `🎁 Claimed an offer${where}: ${d.detail || 'added to your account'}`; cls = / only$/.test(d.detail || '') ? 'waiting' : 'success'; break;
     case 'waiting': msg = `   Waiting ${formatWait(d.waitMs) || 'a moment'} before the next code…`; cls = 'waiting'; break;
     case 'login_required': msg = `🔑 Login required${where} — open Settings to sign in`; cls = 'error'; break;
     case 'error': msg = `⚠️ ${code} — error${d.detail ? `: ${d.detail}` : ''}`; cls = 'error'; break;

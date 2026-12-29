@@ -6,7 +6,8 @@ const cfg = require('./config');
 const state = require('./state');
 const session = require('./session');
 const { visibleWithin, saveDebugScreenshot } = require('./browser');
-const { classify } = require('./classify');
+const { classify, readDetailsSheet, winVerdict } = require('./classify');
+const { amountOf } = require('./state');
 
 const PLATFORMS = {
   postmates: {
@@ -266,7 +267,7 @@ async function detectResult(page, beforeText) {
 
 // Open the modal, type the code, apply, read the verdict. `accountId` is the
 // account whose Chrome profile `page` belongs to (for its login status).
-async function attempt(page, plat, code, accountId) {
+async function attempt(page, plat, code, accountId, seen = null) {
   const outcome = await openPromoModal(page, plat);
   if (outcome === 'off_domain') {
     session.set(plat.key, false, accountId);
@@ -278,6 +279,8 @@ async function attempt(page, plat, code, accountId) {
   }
   if (outcome === 'blocked') return { result: 'error', detail: 'Promo modal did not open' };
   session.set(plat.key, true, accountId); // the modal opened: the session works
+  // The promos already on the account, so a win can be found in the list later.
+  if (seen && !seen.cards) seen.cards = (await listPromoCards(page).catch(() => [])).map(c => c.key);
 
   const entered = await enterCode(page, plat, code);
   if (entered.error) return { result: 'error', detail: entered.error };
@@ -297,8 +300,9 @@ async function attempt(page, plat, code, accountId) {
 // modal, and so far every silent close has turned out to be a success.
 async function applyCode(page, code, platform = 'postmates', { onConfirm, accountId = 'main' } = {}) {
   const plat = PLATFORMS[platform] || PLATFORMS.postmates;
-  const first = await attempt(page, plat, code, accountId);
-  if (first.result !== 'closed') return first;
+  const seen = { cards: null };
+  const first = await attempt(page, plat, code, accountId, seen);
+  if (first.result !== 'closed') return first.result === 'success' ? withAmount(page, plat, first, seen) : first;
 
   onConfirm?.();
   const second = await attempt(page, plat, code, accountId);
@@ -314,7 +318,124 @@ async function applyCode(page, code, platform = 'postmates', { onConfirm, accoun
     verdict = second; // the first attempt evidently didn't apply; this is the real verdict
   }
   state.appendLog({ type: 'confirm_pass', code, platform: plat.key, account: accountId, result: verdict.result, detail: verdict.detail });
-  return verdict;
+  return verdict.result === 'success' ? withAmount(page, plat, verdict, seen) : verdict;
 }
 
-module.exports = { PLATFORMS, applyCode, openPromoModal, looksLoggedOut };
+// ── The promo list ───────────────────────────────────────────────────────────
+// The box lists the account's promos as cards, each with a Details button:
+// ones already on the account ("Shop now"), and under "Add new promotions"
+// ready-made offers with an "Add promo" button. A card is the smallest
+// ancestor of its Details button that shows an amount and a "Use by" date,
+// and never one that holds another card's Details button.
+
+const CARD_ATTR = 'data-promo-tracker-card';
+
+async function listPromoCards(page) {
+  return page.evaluate((attr) => {
+    const dialogs = [...document.querySelectorAll('[role="dialog"], [aria-modal="true"]')].filter(d => d.getClientRects().length > 0);
+    const dlg = dialogs[dialogs.length - 1];
+    document.querySelectorAll(`[${attr}]`).forEach(e => e.removeAttribute(attr)); // marks from an earlier read
+    if (!dlg) return [];
+    const isDetails = b => /^details$/i.test((b.innerText || '').trim());
+    const detailsIn = el => [...el.querySelectorAll('button')].filter(isDetails).length;
+    const UI_LINES = /^(add promo|details|shop now|add new promotions|save at eligible stores)$/i;
+    return [...dlg.querySelectorAll('button')].filter(isDetails).map((btn, index) => {
+      let card = btn;
+      while (card.parentElement && card.parentElement !== dlg && detailsIn(card.parentElement) === 1
+        && !card.parentElement.querySelector('input')) {
+        card = card.parentElement;
+        if (/use by/i.test(card.innerText) && /\$\d|\d+%/.test(card.innerText)) break;
+      }
+      card.setAttribute(attr, String(index));
+      const lines = (card.innerText || '').split('\n').map(l => l.trim()).filter(Boolean);
+      const text = lines.filter(l => !UI_LINES.test(l)).join('\n');
+      return { index, text, key: text.toLowerCase(), claimable: lines.some(l => /^add promo$/i.test(l)) };
+    });
+  }, CARD_ATTR);
+}
+
+const cardButton = (page, card, name) =>
+  page.locator(`[${CARD_ATTR}="${card.index}"]`).getByRole('button', { name, exact: false }).first();
+
+// Open a card's Details sheet (information only) and read its amount and
+// location. null when the sheet didn't show.
+async function readCardDetails(page, card) {
+  const before = (await getResultText(page)).text;
+  await cardButton(page, card, /^details$/i).click({ timeout: 10000 });
+  for (let i = 0; i < 6; i++) {
+    await page.waitForTimeout(1000);
+    const { text } = await getResultText(page);
+    if (text !== before && /expiration|location/.test(text)) {
+      const fresh = text.startsWith(before) ? text.slice(before.length) : text;
+      return readDetailsSheet(fresh);
+    }
+  }
+  return null;
+}
+
+// A win recorded without an amount (the box closed instead of showing one,
+// Oct 2026 on): find the promo that's new in the account's list and read its
+// Details for the amount and where it works. Best effort — the verdict
+// stands unchanged when the new promo can't be told apart.
+async function withAmount(page, plat, verdict, seen) {
+  if (!seen?.cards || amountOf(verdict.detail) || verdict.detail === 'Already applied') return verdict;
+  try {
+    if ((await openPromoModal(page, plat)) !== 'open') return verdict;
+    const before = new Set(seen.cards);
+    const fresh = (await listPromoCards(page)).filter(c => !c.claimable && !before.has(c.key));
+    if (fresh.length !== 1) return verdict;
+    const sheet = await readCardDetails(page, fresh[0]);
+    if (!sheet || (!sheet.amount && !sheet.region)) return verdict;
+    const v = winVerdict(sheet);
+    return { result: v.result, detail: v.detail === 'Applied!' ? verdict.detail : v.detail };
+  } catch {
+    return verdict;
+  }
+}
+
+// ── Ready-made offers ("Add new promotions" → Add promo) ─────────────────────
+// Claim up to `max` offers waiting in the box. Clicking Add promo closes the
+// box with no message (Dec 2026); reopening shows the offer as "Shop now" when
+// it landed. Each claim is checked that way, then its Details are read.
+// Returns { outcome, claimed: [{ key, title, result, detail }], failed: [key] }.
+async function claimOffers(page, platform = 'postmates', { max = 3, skip = new Set(), shouldStop = () => false, gapMs = 5000 } = {}) {
+  const plat = PLATFORMS[platform] || PLATFORMS.postmates;
+  const claimed = [];
+  const failed = [];
+  let outcome = null;
+  for (let n = 0; n < max && !shouldStop(); n++) {
+    outcome = await openPromoModal(page, plat);
+    if (outcome !== 'open') break;
+    const offer = (await listPromoCards(page)).find(c => c.claimable && !skip.has(c.key) && !failed.includes(c.key));
+    if (!offer) break;
+
+    await cardButton(page, offer, /^add promo$/i).click({ timeout: 10000 });
+    let notice = null;
+    for (let i = 0; i < 8; i++) {
+      await page.waitForTimeout(1000);
+      const { text, inDialog, pageRateLimited } = await getResultText(page);
+      if (pageRateLimited || /too\s*many|rate limit|slow down/.test(text)) return { outcome: 'ratelimited', claimed, failed };
+      if (!inDialog) break;
+      if (!text.includes(offer.key.split('\n')[0])) break;
+      const said = text.split('\n').find(l => /not eligible|something went wrong|error processing|couldn'?t/.test(l) && !/may not be eligible/.test(l));
+      if (said) { notice = said.slice(0, 100); break; }
+    }
+
+    // Did it land? Reopen and look for the same card, now without Add promo.
+    if ((await openPromoModal(page, plat)) !== 'open') break;
+    const after = (await listPromoCards(page)).find(c => c.key === offer.key);
+    if (!after || after.claimable) {
+      failed.push(offer.key);
+      state.appendLog({ type: 'offer_claim_failed', platform: plat.key, offer: offer.text.split('\n')[0], detail: notice || (after ? 'still offered after Add promo' : 'disappeared from the list') });
+      continue;
+    }
+    const sheet = await readCardDetails(page, after).catch(() => null);
+    const title = offer.text.split('\n')[0];
+    const v = winVerdict(sheet && (sheet.amount || sheet.region) ? sheet : { amount: /\$\d|\d+%/.test(title) ? title.replace(/^.*?(\$\d+(?:\.\d+)?|\d+%).*$/, '$1 off') : null, region: null });
+    claimed.push({ key: offer.key, title, ...v });
+    if (n < max - 1) await page.waitForTimeout(gapMs);
+  }
+  return { outcome, claimed, failed };
+}
+
+module.exports = { PLATFORMS, applyCode, openPromoModal, looksLoggedOut, listPromoCards, claimOffers };

@@ -5,7 +5,21 @@ const state = require('./state');
 const browser = require('./browser');
 const promo = require('./promo');
 const pause = require('./pause');
+const session = require('./session');
 const { requeuePendingUberEats } = require('./login');
+
+// Ready-made offers that wouldn't claim, per account: tried again next run,
+// left alone after three failures (until a restart).
+const offerFailures = new Map();
+
+// A claimed offer has no code, so it gets a stable made-up one for the
+// Results list: OFFER-PM-12OFF-3FA2 (site, amount, a hash of its terms).
+function offerCode(platform, offer) {
+  const amount = (offer.detail.match(/\$(\d+)(?:\.\d+)?|(\d+)%/) || []);
+  const slug = amount[1] ? `${amount[1]}OFF` : amount[2] ? `${amount[2]}PCT` : 'DEAL';
+  const hash = require('crypto').createHash('sha1').update(offer.key).digest('hex').slice(0, 4).toUpperCase();
+  return `OFFER-${platform === 'ubereats' ? 'UE' : 'PM'}-${slug}-${hash}`;
+}
 
 // ── Apply run ────────────────────────────────────────────────────────────────
 // For each account in turn (one Chrome profile at a time): try up to maxCodes
@@ -18,6 +32,10 @@ const { requeuePendingUberEats } = require('./login');
 // before its next code (the gap between codes ends at once); the code being
 // tried finishes first, and everything not yet tried stays queued.
 //
+// Before its codes, each account's turn claims the ready-made offers the
+// promo box lists under "Add new promotions" on both sites (Settings →
+// "Claim offers"); they're recorded like codes, with made-up OFFER-… names.
+//
 // `stores` defaults to the active accounts; `deps` swaps out the browser for tests.
 async function runApplyCodes({ maxCodes = cfg.MAX_CODES_PER_RUN, onProgress, stores, deps = {} } = {}) {
   stores = stores || require('./store').active();
@@ -27,6 +45,8 @@ async function runApplyCodes({ maxCodes = cfg.MAX_CODES_PER_RUN, onProgress, sto
     getPage: browser.getPage,
     closePage: browser.closePageHard,
     applyCode: promo.applyCode,
+    claimOffers: require('./settings').load().claimOffers ? promo.claimOffers : null,
+    maxOffers: cfg.MAX_OFFERS_PER_RUN,
     withDeadline: browser.withDeadline,
     screenshot: browser.saveDebugScreenshot,
     sleep: pause.sleepUnlessPaused,
@@ -87,20 +107,63 @@ async function runApplyCodes({ maxCodes = cfg.MAX_CODES_PER_RUN, onProgress, sto
 
     const processed = new Set(s.getProcessed().map(r => r.code));
     const pending = s.getQueueDetails().filter(e => !processed.has(e.code)).slice(0, maxCodes).map(e => e.code);
+    const offerSites = d.claimOffers ? ['postmates', 'ubereats'].filter(p => session.get(p, acct.id) !== false) : [];
+    if (!pending.length && !offerSites.length) return;
+
+    const stopForPause = () => {
+      stoppedForPause = true;
+      log({ type: 'apply_paused', code: pending[0] || null, codes_preserved: pending.length });
+    };
+    if (d.paused()) return stopForPause();
+    if (page) { await d.closePage(page); page = null; }
+    page = await d.getPage(acct.paths.profile);
+    let ueGaveUp = false; // Uber Eats failed this turn even after pressing Log in
+
+    // Ready-made offers first: no code to wait on, and they expire fast.
+    for (const platform of offerSites) {
+      if (d.paused() || rateLimited) break;
+      const failures = offerFailures.get(acct.id) || new Map();
+      offerFailures.set(acct.id, failures);
+      const skip = new Set([...failures].filter(([, n]) => n >= 3).map(([k]) => k));
+      let res;
+      try {
+        res = await d.withDeadline(d.claimOffers(page, platform, { max: d.maxOffers, skip, shouldStop: d.paused }), d.attemptMs, 'Offer check');
+      } catch (err) {
+        log({ type: 'offer_check_error', platform, error: err.message.slice(0, 100) });
+        if (/deadline/.test(err.message)) { await d.closePage(page); page = await d.getPage(acct.paths.profile); }
+        continue;
+      }
+      if (res.outcome === 'open') session.set(platform, true, acct.id);
+      if (res.outcome === 'logged_out' || res.outcome === 'off_domain') session.set(platform, false, acct.id);
+      if (res.outcome === 'ratelimited') {
+        rateLimited = true;
+        log({ type: 'rate_limited', note: 'while claiming offers', platform, codes_preserved: pending.length });
+        progress({ code: pending[0] || '', status: 'rate_limited_stop', preserved: pending.length });
+        return;
+      }
+      for (const key of res.failed) failures.set(key, (failures.get(key) || 0) + 1);
+      for (const c of res.claimed) {
+        const code = offerCode(platform, c);
+        const detail = platform === 'ubereats' ? `${c.detail} · UberEats` : c.detail;
+        state.mergeCodeMeta(code, {
+          sourceKey: 'offer', sourceLabel: 'Offer', sourceTitle: c.title, statusHint: 'Ready-made offer',
+          statusNote: c.key.replace(/\n/g, ' · ').slice(0, 200), lastSeenAt: new Date().toISOString(),
+        });
+        s.markResult(code, c.result, detail);
+        if (platform === 'ubereats') s.setFlags(code, { appliedOn: 'ubereats' });
+        results.push({ code, result: c.result, detail, offer: true, ...(tagged ? { account: acct.id } : {}) });
+        log({ type: 'offer_claimed', code, platform, result: c.result, detail: c.detail, offer: c.title });
+        progress({ code, status: 'offer_claimed', detail: c.detail, platform });
+      }
+    }
     if (!pending.length) return;
 
+    // The usual spacing from the previous account's last code.
     if (waitBeforeNext) {
       progress({ code: pending[0], status: 'waiting', waitMs: d.waitMs });
       await d.sleep(d.waitMs);
     }
-    if (d.paused()) {
-      stoppedForPause = true;
-      log({ type: 'apply_paused', code: pending[0], codes_preserved: pending.length });
-      return;
-    }
-    if (page) { await d.closePage(page); page = null; }
-    page = await d.getPage(acct.paths.profile);
-    let ueGaveUp = false; // Uber Eats failed this turn even after pressing Log in
+    if (d.paused()) return stopForPause();
 
     for (let i = 0; i < pending.length; i++) {
       const code = pending[i];
@@ -252,27 +315,37 @@ async function runApplyCodes({ maxCodes = cfg.MAX_CODES_PER_RUN, onProgress, sto
       if (rateLimited || stoppedForTime || stoppedForPause) break;
       await runAccount(s);
     }
+    const codeResults = results.filter(r => !r.offer);
+    const offersClaimed = results.length - codeResults.length;
+    if (!codeResults.length && offersClaimed) {
+      state.appendLog({ type: 'apply_run_done', applied: 0, offersClaimed, rateLimited, stoppedForPause });
+      return { applied: 0, offersClaimed, results, rateLimited, stoppedForTime, stoppedForPause };
+    }
     if (!results.length) {
       if (stoppedForPause) {
         state.appendLog({ type: 'apply_run_done', reason: 'paused' });
         return { applied: 0, results: [], stoppedForPause, reason: 'Paused' };
       }
+      if (rateLimited) {
+        state.appendLog({ type: 'apply_run_done', applied: 0, rateLimited, reason: 'rate_limited' });
+        return { applied: 0, results: [], rateLimited, reason: 'Rate limited' };
+      }
       state.appendLog({ type: 'apply_run_done', reason: 'no_pending_codes' });
       return { applied: 0, results: [], reason: 'No codes in queue' };
     }
 
-    const successes = results.filter(r => r.result === 'success').length;
-    state.appendLog({ type: 'apply_run_done', applied: results.length, successes, rateLimited, stoppedForTime, stoppedForPause });
+    const successes = codeResults.filter(r => r.result === 'success').length;
+    state.appendLog({ type: 'apply_run_done', applied: codeResults.length, successes, offersClaimed, rateLimited, stoppedForTime, stoppedForPause });
 
     // Every attempt came back unknown/error → the site's UI has probably
     // changed. Say so loudly instead of failing silently for days.
-    const broken = results.length >= 2 && results.every(r => ['unknown', 'error'].includes(r.result));
+    const broken = codeResults.length >= 2 && codeResults.every(r => ['unknown', 'error'].includes(r.result));
     if (broken) {
       state.appendLog({ type: 'detection_health_warning', runs: results.length });
       state.setHealthWarning('All codes returned unknown/error on the last run — the Postmates UI may have changed. Run the self-test in Settings → System Health.');
     }
 
-    return { applied: results.length, results, rateLimited, stoppedForTime, stoppedForPause, detectionWarning: broken };
+    return { applied: codeResults.length, offersClaimed, results, rateLimited, stoppedForTime, stoppedForPause, detectionWarning: broken };
   } catch (err) {
     state.appendLog({ type: 'apply_run_error', error: err.message });
     return { error: `Apply run failed: ${err.message}` };

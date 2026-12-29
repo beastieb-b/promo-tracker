@@ -390,6 +390,34 @@
           </div>
         </div>
 
+        <!-- Offers + Mac alerts (settings) -->
+        <div class="card settings-card" id="automation-card">
+          <div class="card-header">
+            <h3>Offers &amp; alerts</h3>
+          </div>
+          <div class="settings-row">
+            <div class="settings-info">
+              <label class="settings-label" for="claim-offers-toggle">Claim ready-made offers</label>
+              <div class="settings-desc" id="claim-offers-desc">The promo box on Postmates and Uber Eats sometimes lists offers under "Add new promotions". Each apply run presses their Add promo button, and they show in Results as OFFER-….</div>
+            </div>
+            <div class="settings-control">
+              <input type="checkbox" role="switch" class="switch" id="claim-offers-toggle" data-action="toggle-setting" data-key="claimOffers"
+                     aria-describedby="claim-offers-desc" disabled>
+            </div>
+          </div>
+          <div class="settings-divider"></div>
+          <div class="settings-row">
+            <div class="settings-info">
+              <label class="settings-label" for="mac-alerts-toggle">Mac alert when a login needs you</label>
+              <div class="settings-desc" id="mac-alerts-desc">A notification on the Mac running Promo Tracker when a Postmates or Uber Eats login stops working, and once a day until it's fixed. Nothing is ever sent anywhere else.</div>
+            </div>
+            <div class="settings-control">
+              <input type="checkbox" role="switch" class="switch" id="mac-alerts-toggle" data-action="toggle-setting" data-key="macAlerts"
+                     aria-describedby="mac-alerts-desc" disabled>
+            </div>
+          </div>
+        </div>
+
         <!-- Multiple accounts (setting) -->
         <div class="card settings-card" id="multi-account-card">
           <div class="card-header">

@@ -145,6 +145,11 @@ function extractCodesWithContext(comments) {
   return map;
 }
 
+// Forum image attachments read as "IMG_4414.PNG1179×2556 307 KB" or
+// "image1920×1006 241 KB" (name, pixel size, file size) — PNG1179 and
+// IMAGE1920 were queued as codes in Dec 2026.
+const IMAGE_ATTACHMENT_RE = /\S*\d+×\d+(?:\s+[\d.]+\s*[KMG]B)?|\S*\d+x\d+\s+[\d.]+\s*[KMG]B/gi;
+
 function extractCodes(commentTexts) {
   const codes = new Set();
 
@@ -152,7 +157,8 @@ function extractCodes(commentTexts) {
     if (!text || text.length < 3) continue;
     const cleaned = text
       .replace(/https?:\/\/\S+/gi, ' ')
-      .replace(/<[^>]*>/g, ' ');
+      .replace(/<[^>]*>/g, ' ')
+      .replace(IMAGE_ATTACHMENT_RE, ' ');
 
     // Pattern 1: All-caps words that look like promo codes
     // - Words with at least one digit are almost always codes → accept at 4+ chars

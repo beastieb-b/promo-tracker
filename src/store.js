@@ -386,7 +386,8 @@ function store(account) {
       if (queue.length) {
         const catalog = state.getCodeCatalog();
         const flags = allFlags();
-        const cutoff = monthStartMs(now);
+        // Last month's codes have mostly expired, but recent ones get a chance.
+        const cutoff = Math.min(monthStartMs(now), now.getTime() - cfg.RESET_KEEP_DAYS * 86400000);
         const queuedMs = (c) => {
           const m = { ...catalogMeta(catalog, c), ...(flags[c] || {}) };
           return Date.parse(m.queuedAt || m.lastSeenAt || m.updatedAt || '') || 0;

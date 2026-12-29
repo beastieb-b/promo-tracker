@@ -104,6 +104,7 @@ test('an apply run goes account by account, each in its own Chrome profile', asy
   const r = await runApplyCodes({
     onProgress: (u) => progress.push(u),
     deps: {
+      claimOffers: null,
       getPage: async (profile) => { pages.push(profile); return { profile }; },
       closePage: async () => {},
       screenshot: async () => {},
@@ -129,6 +130,7 @@ test('a rate limit on one account ends the whole run', async () => {
   const calls = [];
   const r = await runApplyCodes({
     deps: {
+      claimOffers: null,
       getPage: async () => ({}), closePage: async () => {}, screenshot: async () => {}, sleep: async () => {},
       applyCode: async (page, code, platform, opts) => { calls.push(opts.accountId); return { result: 'ratelimited', detail: 'Rate limit detected' }; },
     },
@@ -145,6 +147,7 @@ test('a code found expired on one account is settled for the others too', async 
   const calls = [];
   await runApplyCodes({
     deps: {
+      claimOffers: null,
       getPage: async () => ({}), closePage: async () => {}, screenshot: async () => {}, sleep: async () => {},
       applyCode: async (page, code, platform, opts) => { calls.push(opts.accountId); return { result: 'rejected', detail: 'Code expired' }; },
     },

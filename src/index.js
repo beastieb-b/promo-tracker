@@ -307,8 +307,8 @@ async function runApply() {
   if (result.error) {
     console.error('  Apply error:', result.error);
   } else {
-    const successes = result.results?.filter(r => r.result === 'success').length ?? 0;
-    console.log(`  Applied: ${result.applied} | Successes: ${successes}`);
+    const successes = result.results?.filter(r => r.result === 'success' && !r.offer).length ?? 0;
+    console.log(`  Applied: ${result.applied} | Successes: ${successes}${result.offersClaimed ? ` | Offers claimed: ${result.offersClaimed}` : ''}`);
     state.recordHeartbeat('apply'); // for the staleness watchdog
   }
   if (result.rateLimited) {
@@ -410,6 +410,13 @@ async function runDailyCheck(triesLeft = 10) {
         : `  ❓ Uber Eats session check inconclusive${who}${v.error ? ` (${v.error})` : ''}`);
     } catch (err) {
       console.error(`  Uber Eats session check crashed${who}:`, err.message);
+    }
+  }
+  // Still logged out somewhere? Say so once a day on the Mac, not only in
+  // the dashboard banner.
+  for (const account of require('./accounts').active()) {
+    for (const platform of ['postmates', 'ubereats']) {
+      if (require('./session').get(platform, account.id) === false) require('./notify').loginNeeded(platform, multi ? account.name : null);
     }
   }
 }

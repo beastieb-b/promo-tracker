@@ -26,6 +26,9 @@ const EVENT_LABELS = {
   apply_run_error: 'Apply error',
   apply_stopped_for_time: 'Apply stopped (time limit)',
   apply_paused: 'Apply stopped (paused)',
+  offer_claimed: 'Offer claimed',
+  offer_claim_failed: 'Offer didn\'t claim',
+  offer_check_error: 'Offer check error',
   paused: 'Paused',
   resumed: 'Resumed',
   apply_on_arrival: 'Instant apply (new codes)',
@@ -76,6 +79,7 @@ function formatLogDetail(entry) {
   if (entry.type === 'paused') parts.push(entry.until ? `until ${formatDateTime(entry.until, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : 'until resumed');
   if (entry.type === 'resumed') parts.push(RESUMED_HOW[entry.how] || entry.how || '');
   if (entry.codes_preserved !== undefined && entry.type === 'apply_paused') parts.push(`${entry.codes_preserved} left in queue`);
+  if (entry.offer) parts.push(entry.offer);
   if (entry.source) parts.push(`source: ${entry.source}`);
   if (entry.thread_id) parts.push(`thread: ${entry.thread_id}`);
   if (entry.comments_scanned) parts.push(`${entry.comments_scanned} comments`);

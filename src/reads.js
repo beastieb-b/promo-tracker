@@ -120,32 +120,44 @@ async function fetchUSCFPosts({ topicId, baseUrl, plan }) {
 // ── Reddit comment fetch via the browser ────────────────────────────────────
 // On 2026-07-20 Reddit started requiring a login for thread pages fetched by
 // plain HTTP clients (302 → /login?reason=lor2): old.reddit HTML, .json and
-// .rss all bounce to a login gate, while SEARCH pages still work anonymously —
-// so thread detection kept succeeding while comment fetches silently read
-// nothing. A real rendered browser still gets the new-Reddit page logged out,
-// so when curl comes back empty the scanner reads the thread through our own
-// Chrome instead. No Reddit account or cookie is needed for this.
-async function fetchRedditComments(threadId, subreddit) {
-  if (loginOpen()) return null; // never fight the login window for the browser
-  return withPage('Reddit comment read', 150000, async (page) => {
-    await page.goto(`https://www.reddit.com/r/${subreddit}/comments/${threadId}/?limit=500`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+// .rss all bounce to a login gate (since Dec 2026 even from inside our own
+// Chrome), while a real rendered browser still gets the new-Reddit page
+// logged out. No Reddit account or cookie is needed for this.
+//
+// Logged out, one view of a thread shows only ~25 top-level comments and
+// never loads more (Dec 2026: a 107-comment thread gave 17 in the default
+// view, but 51 across five sort orders). So each read takes the newest
+// comments (where fresh codes appear) plus one other order, rotating each
+// scan, and merges them: within a few hours every reachable comment is seen.
+const EXTRA_SORTS = ['top', 'old', 'controversial'];
+let sortTurn = 0;
+
+function nextSorts() {
+  const extra = EXTRA_SORTS[sortTurn % EXTRA_SORTS.length];
+  sortTurn++;
+  return ['new', extra];
+}
+
+async function readThreadView(threadId, subreddit, sort) {
+  return withPage('Reddit comment read', 90000, async (page) => {
+    await page.goto(`https://www.reddit.com/r/${subreddit}/comments/${threadId}/?limit=500&sort=${sort}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForTimeout(4000);
 
-    // The new frontend lazy-loads comments in batches behind "View more
-    // comments" buttons — scrolling alone tops out around 25 comments on long
-    // threads (a thread measured 92 when clicked through). Click load-more
-    // when present, otherwise scroll, until the count stabilizes twice.
+    // Replies past the first few sit behind "N more replies" buttons: press
+    // every visible one, then scroll, until the count stops growing.
     let prev = -1;
     let stable = 0;
-    for (let i = 0; i < 15 && stable < 2; i++) {
-      const more = page.getByRole('button', { name: /view more comments|more replies|load more/i }).first();
-      if (await more.isVisible({ timeout: 500 }).catch(() => false)) {
-        await more.click().catch(() => {});
-        await page.waitForTimeout(1500);
-      } else {
-        await page.mouse.wheel(0, 6000).catch(() => {});
-        await page.waitForTimeout(1000);
+    for (let i = 0; i < 10 && stable < 2; i++) {
+      const buttons = await page.locator('button')
+        .filter({ hasText: /more repl|view more comments|load more|continue this thread/i }).all().catch(() => []);
+      for (const b of buttons.slice(0, 12)) {
+        if (await b.isVisible().catch(() => false)) {
+          await b.click({ timeout: 2000 }).catch(() => {});
+          await page.waitForTimeout(700);
+        }
       }
+      await page.mouse.wheel(0, 6000).catch(() => {});
+      await page.waitForTimeout(1000);
       const n = await page.locator('shreddit-comment').count().catch(() => 0);
       stable = n === prev ? stable + 1 : 0;
       prev = n;
@@ -170,6 +182,30 @@ async function fetchRedditComments(threadId, subreddit) {
       .filter(c => c.author !== 'automoderator' && !c.distinguished && c.text && c.text.length > 3)
       .map(c => ({ text: c.text, permalink: c.permalink ? `https://www.reddit.com${c.permalink}` : null }));
   });
+}
+
+// null = skipped (a login window owns the browser). Throws only when every
+// view failed.
+async function fetchRedditComments(threadId, subreddit, { sorts = nextSorts() } = {}) {
+  if (loginOpen()) return null; // never fight the login window for the browser
+  const merged = new Map();
+  let lastErr = null;
+  let read = 0;
+  for (const sort of sorts) {
+    if (loginOpen()) break;
+    try {
+      for (const c of await readThreadView(threadId, subreddit, sort)) {
+        const key = c.permalink || c.text;
+        if (!merged.has(key)) merged.set(key, c);
+      }
+      read++;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (!read && lastErr) throw lastErr;
+  if (!read && loginOpen()) return null;
+  return [...merged.values()];
 }
 
 module.exports = {

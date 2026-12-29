@@ -65,6 +65,7 @@ function harness(script, extra = {}) {
     closePage: async () => {},
     screenshot: async () => {},
     sleep: async () => {},
+    claimOffers: null,
     applyCode: async (page, code, platform) => {
       calls.push(`${code}@${platform}`);
       const v = script[`${code}@${platform}`];

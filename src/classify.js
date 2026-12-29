@@ -21,9 +21,14 @@ const REJECTION_SIGNALS = [
   ['oops', 'Error applying code'],
 ];
 
+// Fine print every promo sheet carries ("Alcohol or other regulated items may
+// not be eligible for this promotion", "Valid only in U.S.") — never a verdict.
+const BOILERPLATE_RE = /may not be eligible|may still apply|exceptions apply|subject to (availability|change)|valid only in/;
+
 function findRejection(text) {
+  const t = String(text || '').split('\n').filter(l => !BOILERPLATE_RE.test(l)).join('\n');
   for (const [phrase, reason] of REJECTION_SIGNALS) {
-    if (text.includes(phrase)) return { phrase, reason };
+    if (t.includes(phrase)) return { phrase, reason };
   }
   return null;
 }
@@ -74,15 +79,39 @@ function placeOf(value) {
   return m ? m[1].trim() : null;
 }
 
-// The "Location" the applied promo's detail sheet shows, looked for in the
-// newly added block (an existing promo's location above it is not this code's).
-function sheetLocation(block) {
+// The "Location" value the applied promo's detail sheet shows, looked for in
+// the newly added block (an existing promo's location above it is not this code's).
+function sheetLocationValue(block) {
   for (let i = 0; i < block.length; i++) {
     const inline = block[i].match(/^location\s*:\s*(.+)$/);
-    if (inline) return placeOf(inline[1]);
-    if (block[i] === 'location' && block[i + 1]) return placeOf(block[i + 1]);
+    if (inline) return inline[1];
+    if (block[i] === 'location' && block[i + 1]) return block[i + 1];
   }
   return null;
+}
+
+// Every place a Location value names: "dallas-fort worth, houston, el paso".
+function placesOf(value) {
+  return String(value || '').split(/[,;/]|\band\b/).map(s => placeOf(s.trim())).filter(Boolean);
+}
+
+// Where the promo works, or null when the sheet says nowhere specific.
+// `usable` is true when any named place is home (or it's national).
+function sheetRegion(block) {
+  const places = placesOf(sheetLocationValue(block));
+  if (!places.length) return null;
+  return { place: places[0], usable: places.some(isUsableLocation) };
+}
+
+// A promo's Details sheet → { amount: "$20 off" | "20% off" | null, region }.
+// It's information about a promo already on the account, never a verdict on
+// a code, so it bypasses the rejection scan.
+function readDetailsSheet(text) {
+  const all = lines(text);
+  const at = all.findIndex(l => /\b(enjoy|save)\b.*(\$\d|\d+%)/.test(l) || l === 'expiration');
+  const block = at < 0 ? all : all.slice(at);
+  const savings = extractSavings(block.join('\n'));
+  return { amount: savings ? `${savings} off` : null, region: sheetRegion(block) };
 }
 
 // Classify the modal text after applying, against the text captured before.
@@ -131,14 +160,16 @@ function classify(text, before = '') {
     appliedSheet;
   if (!strongSuccess) return null;
 
-  const amount = savings ? `${savings} off` : null;
-  // A promo locked to a specific place other than home works only there:
-  // applied, but excluded from savings.
-  const loc = sheetLocation(block);
-  if (loc && !isUsableLocation(loc)) {
-    return { result: 'region_skip', detail: `${amount || 'Applied'} — ${formatRegion(loc)} only` };
+  return winVerdict({ amount: savings ? `${savings} off` : null, region: sheetRegion(block) });
+}
+
+// A promo that landed: region-locked to somewhere other than home means it
+// works only there (applied, but excluded from savings).
+function winVerdict({ amount, region }) {
+  if (region && !region.usable) {
+    return { result: 'region_skip', detail: `${amount || 'Applied'} — ${formatRegion(region.place)} only` };
   }
   return { result: 'success', detail: amount || 'Applied!' };
 }
 
-module.exports = { classify, freshLines, extractSavings, findRejection };
+module.exports = { classify, freshLines, extractSavings, findRejection, readDetailsSheet, winVerdict };

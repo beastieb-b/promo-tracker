@@ -92,16 +92,17 @@ test('reclassify rebuilds the detail from the amount and keeps the platform', ()
   assert.strictEqual(row.amount, '$15');
 });
 
-test('monthly reset: archives results, keeps codes queued this month, never overwrites an archive', () => {
+test('monthly reset: archives results, keeps codes queued this month or in the last 10 days, never overwrites an archive', () => {
   reset();
   const now = new Date(2026, 9, 2, 9, 0); // Oct 2, local
-  S().addToQueue(['OLDSEP1', 'NEWOCT1']);
-  S().setFlags('OLDSEP1', { queuedAt: new Date(2026, 8, 29).toISOString() });
+  S().addToQueue(['OLDSEP1', 'LATESEP1', 'NEWOCT1']);
+  S().setFlags('OLDSEP1', { queuedAt: new Date(2026, 8, 15).toISOString() });
+  S().setFlags('LATESEP1', { queuedAt: new Date(2026, 8, 29).toISOString() }); // posted late in the month
   S().setFlags('NEWOCT1', { queuedAt: new Date(2026, 9, 1, 8).toISOString() });
   fs.writeFileSync(cfg.PROCESSED_FILE, 'SEPWIN\tsuccess\t$20 off\t2026-09-20T18:00:00.000Z\n');
 
   state.monthlyReset('aaa111', 'bbb222', '2026-10', now);
-  assert.deepStrictEqual(S().getQueue(), ['NEWOCT1']);
+  assert.deepStrictEqual(S().getQueue(), ['LATESEP1', 'NEWOCT1']);
   assert.deepStrictEqual(S().getProcessed(), []);
   assert.strictEqual(state.getThreadId(), 'bbb222');
 

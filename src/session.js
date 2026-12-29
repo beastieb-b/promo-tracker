@@ -32,7 +32,12 @@ function get(platform, accountId = 'main') {
 function set(platform, value, accountId = 'main') {
   const s = load(accountId);
   if (s[platform] === value) return;
+  const lapsed = value === false; // was working or unknown, now confirmed logged out
   s[platform] = value;
+  if (lapsed) {
+    const accounts = require('./accounts');
+    require('./notify').loginNeeded(platform, accounts.enabled() ? accounts.get(accountId)?.name : null);
+  }
   const file = fileOf(accountId);
   if (!file) return;
   try {

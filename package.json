@@ -1,6 +1,6 @@
 {
   "name": "postmates-promo-tracker",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Finds Postmates / Uber Eats promo codes on Reddit and USCardForum and applies them to your account automatically (macOS, Chrome).",
   "private": true,
   "license": "MIT",
